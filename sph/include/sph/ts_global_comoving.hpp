@@ -51,6 +51,8 @@ void computeTimestepComoving(size_t first, size_t last, Dataset& d, double aNow,
 
     T minDtAcc = (d.g != 0.0) ? T(aNow) * accelerationTimestep(first, last, d) : INFINITY;
 
+    // TODO (comoving): a time-step criterion for the pure expansion is still missing, something like
+    // dt <= epsH / H(t), which caps the change of the scale factor per step (da/a = H*dt <= epsH).
     T minDtLoc = std::min({minDtAcc, d.minDtCourant, d.minDtRho, d.maxDtIncrease * d.minDt, extraTimesteps...});
 
     util::array<T, 3> varsIn{minDtLoc, 0, -T(d.size() - last + first)}, varsOut;

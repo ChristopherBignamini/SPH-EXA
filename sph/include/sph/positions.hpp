@@ -44,6 +44,8 @@ namespace sph
 {
 
 //! @brief checks whether a particle is close to a fixed boundary and returns a modification factor if so
+// TODO (comoving): is there any change needed for comoving coordinates? The box is already in comoving coordinates, 
+// so the distance to the boundary is also in comoving coordinates. The smoothing length is also in comoving coordinates.
 template<class Tc, class Th>
 HOST_DEVICE_FUN cstone::Vec3<Tc> fbcAdjustFactors(const cstone::Vec3<Tc> X, const cstone::Box<Tc>& box, const Th hi)
 {

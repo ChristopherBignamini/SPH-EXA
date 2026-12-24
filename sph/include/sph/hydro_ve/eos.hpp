@@ -84,6 +84,11 @@ void computeIdealGasEOS_Impl(size_t startIndex, size_t endIndex, Dataset& d)
         for (size_t i = startIndex; i < endIndex; ++i)
         {
             auto rho      = kx[i] * m[i] / xm[i];
+            // TODO (comoving): here we assume that the stored internal energy is the comoving, 
+            // defined as u_c = a^(3*(gamma-1)) * u_phys. In this way, since rho here is the 
+            // comoving density, the idealGasEOS_u function does the calculation in a consistent
+            // way and returns the comoving pressure p_c = (gamma-1) * rho_c * u_c = a^(3*gamma) * p_phys.
+            // The returned sound speed is also comoving, c_c = sqrt(gamma*(gamma-1)*u_c) = a^(3*(gamma-1)/2) * c_phys.
             auto [pi, ci] = idealGasEOS_u(u[i], rho, d.gamma);
             prho[i]       = pi / (kx[i] * m[i] * m[i] * gradh[i]);
             c[i]          = ci;

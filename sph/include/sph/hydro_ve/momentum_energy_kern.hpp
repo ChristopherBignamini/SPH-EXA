@@ -62,11 +62,22 @@ HOST_DEVICE_FUN T avRvCorrection(util::array<Tc, 3> R, Tc eta_ab, T eta_crit, co
     return rv_AV;
 }
 
+/*! @brief Pairwise pressure and artificial viscosity contributions to the momentum and energy equations
+ *
+ * viscScale defaults to 1 and is only set by the comoving propagator, to a^(3*(gamma-1)). There the pressure terms
+ * are built from the comoving p_stored = a^(3*gamma) * p_phys, so P/rho carries the a^(3*(gamma-1)) of the comoving
+ * internal energy u_c, while viscosity_ij, which plays the role of P/rho in the viscous terms, is built from the
+ * physical sound speed and the physical peculiar w_ij and carries none. Scaling viscosity_ij once, before it enters
+ * a_visc, puts it in u_c units: the viscous force and heating then scale like the pressure terms, a^(3*gamma-2), so
+ * the single weights applied afterwards (wHydro on the acceleration, 1/a on du) are correct for both, and the
+ * heating stays the work of the viscous force. vijsignal does not use viscosity_ij and is not affected.
+ */
 template<bool AvClean, class T>
 struct MomentumAndEnergyInteraction
 {
     const T* wh;
     T        Atmin, Atmax, ramp;
+    T        viscScale{1};
 
     template<class ParticleData, class Tc>
     constexpr auto operator()(const ParticleData& iData, const ParticleData& jData, cstone::Vec3<Tc> const& r_ij,
@@ -121,7 +132,8 @@ struct MomentumAndEnergyInteraction
         }
 
         T wij          = i == j ? 0 : rv / dist;
-        T viscosity_ij = artificial_viscosity(alpha_i, alpha_j, ci, cj, wij);
+        // TODO (comoving): check if there is any required change in viscosity calculation due to universe expansion.
+        T viscosity_ij = viscScale * artificial_viscosity(alpha_i, alpha_j, ci, cj, wij);
 
         // For time-step calculations
         T vijsignal = i == j ? 0 : T(0.5) * (ci + cj) - T(2) * wij;
@@ -220,7 +232,7 @@ void momentumAndEnergyIjLoop(Neighborhood const& neighborhood, Tc K, Tc Kcour, T
                              const T* xm, const T* prho, const T* c11, const T* c12, const T* c13, const T* c22,
                              const T* c23, const T* c33, const unsigned* nc, const T* dV11, const T* dV12,
                              const T* dV13, const T* dV22, const T* dV23, const T* dV33, const T* tdpdTrho, const T* wh,
-                             Tm1* du, T* grad_P_x, T* grad_P_y, T* grad_P_z, T* dt)
+                             Tm1* du, T* grad_P_x, T* grad_P_y, T* grad_P_z, T* dt, T viscScale = 1)
 {
     if constexpr (!AvClean) dV11 = dV12 = dV13 = dV22 = dV23 = dV33 = vx;
     const auto input =
@@ -229,12 +241,13 @@ void momentumAndEnergyIjLoop(Neighborhood const& neighborhood, Tc K, Tc Kcour, T
     const auto output = std::make_tuple(du, grad_P_x, grad_P_y, grad_P_z, dt);
     if (tdpdTrho)
     {
-        neighborhood.ijLoop(input, output, MomentumAndEnergyInteraction<AvClean, T>{wh, Atmin, Atmax, ramp},
+        // TODO (comoving): this case is currently not implemented
+        neighborhood.ijLoop(input, output, MomentumAndEnergyInteraction<AvClean, T>{wh, Atmin, Atmax, ramp, viscScale},
                             MomentumAndEnergyPostambleWithDt<true, T, Tc>{K, Kcour});
     }
     else
     {
-        neighborhood.ijLoop(input, output, MomentumAndEnergyInteraction<AvClean, T>{wh, Atmin, Atmax, ramp},
+        neighborhood.ijLoop(input, output, MomentumAndEnergyInteraction<AvClean, T>{wh, Atmin, Atmax, ramp, viscScale},
                             MomentumAndEnergyPostambleWithDt<false, T, Tc>{K, Kcour});
     }
 }

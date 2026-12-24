@@ -37,17 +37,26 @@
 namespace sph
 {
 
+/*! @brief Update the artificial viscosity switches
+ *
+ * @param hubbleDivv  offset added to the stored divv before the switch tests it, 3*adot in comoving coordinates
+ * @param hScale      factor converting h to a physical length in the decay time, the scale factor a in comoving
+ *                    coordinates
+ *
+ * The defaults leave the non-comoving propagators unchanged, see AVswitchesPostamble.
+ */
 template<class T, class Dataset>
-void computeAVswitches(const GroupView& grp, Dataset& d, const cstone::Box<T>& box)
+void computeAVswitches(const GroupView& grp, Dataset& d, const cstone::Box<T>& box,
+                       typename Dataset::HydroType hubbleDivv = 0, typename Dataset::HydroType hScale = 1)
 {
-    if constexpr (d.useGpu) { gpu::computeAVswitches(grp, d, box); }
+    if constexpr (d.useGpu) { gpu::computeAVswitches(grp, d, box, hubbleDivv, hScale); }
     else
     {
         // caution: d.alpha is used as input and output, this fails on neighborhoods that exploit symmetry!
         AVswitchesIjLoop(d.neighborhood, d.K, d.minDt, d.alphamin, d.alphamax, d.decay_constant, d.xm.data(),
                          d.kx.data(), d.divv.data(), d.alpha.data(), d.vx.data(), d.vy.data(), d.vz.data(), d.c.data(),
                          d.c11.data(), d.c12.data(), d.c13.data(), d.c22.data(), d.c23.data(), d.c33.data(),
-                         d.wh.data(), d.alpha.data());
+                         d.wh.data(), d.alpha.data(), hubbleDivv, hScale);
     }
 }
 

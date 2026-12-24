@@ -82,7 +82,7 @@ namespace sph
  * drive it with the accelerations that the code already carries (d.ax/ay/az and the gravity arrays), 
  * which avoids a redundant multiplication and division by m in every step.
  *
- * Concerning the integration of comiving position, the update is identical to the standard scheme, 
+ * Concerning the integration of comoving position, the update is identical to the standard scheme, 
  * except that the momentum is converted to a comoving displacement through 1/a^2 because of the equation
  * 
  * dX/dt = P/a^2

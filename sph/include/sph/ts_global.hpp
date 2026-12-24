@@ -94,6 +94,13 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
             maxDivv = std::max(d.divv[i], maxDivv);
         }
     }
+    // TODO (comoving): since the expansion doesn't move the particles in comoving coordinates,
+    // it makes sense to limit the timestep only on the basis of the peculiar velocity which is the
+    // one entering this function in current code version. Actiually we don't evolve the density, it is integrated
+    // at every step, but if we would evolve it then the equation would be d(rho_c)/dt = -rho_c * (grad_r . v_pec)
+    // where  grad_r is the gradient in physical coordinates, v_pec is the peculiar velocity and rho_c the
+    // comoving density rho_c = a^3 * rho_phys: the timestep should be limited by the peculiar velocity divergence only
+    // and not by the total divergence which includes the expansion.
     return d.Krho / std::abs(maxDivv);
 }
 

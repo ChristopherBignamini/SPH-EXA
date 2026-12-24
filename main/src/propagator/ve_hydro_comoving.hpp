@@ -18,7 +18,7 @@
  *
  * Differentiating r = a*R splits the physical velocity in two,
  *
- *     dr/dt = H*r + v,   with the peculiar velocity v = a*dR/dt and Hubble parameter H = da/dt / a.,
+ *     dr/dt = H*r + v,   with the peculiar velocity v = a*dR/dt and Hubble parameter H = da/dt / a,
  *
  * the Hubble flow H*r being pure expansion and v the motion relative to it. The code stores v in vx/vy/vz, as a
  * physical velocity. Written in these variables the equation of motion picks up a friction term, the Hubble drag,
@@ -76,7 +76,8 @@
  *   ugrav              a^-1               potential summed over comoving separations
  *   c11 ... c33        a^-2               inverse second moment of the IAD operator
  *   divv, curlv        a^-1               comoving gradients of the peculiar velocity, so this is the
- *                                         peculiar part alone: the physical divergence adds 3*H
+ *                                         peculiar part alone: the physical divergence adds 3*H,
+ *                                         which the AV switch adds at its point of use
  *   dV11 ... dV33      a^-1               velocity gradient components, as divv
  *   xm                 a^3                comoving volume element
  *   kx, gradh          1                  dimensionless
@@ -88,21 +89,20 @@
  *   mue, tdpdTrho      n/a                not allocated here
  *   keys               n/a                SFC keys of the comoving coordinates, no physical counterpart
  *
- * TODO: stll missing:
+ * TODO: still missing:
  * - Testing of all the elements added vs ve_hydro.hpp
  * - Initial conditions: ICs with cosmology, and restart from snapshots with cosmology: we need to decide how
  *   the IC are defined, how the snapshot is written, and how the restart is done.
- * - AV switch: AVswitchesPostamble makes use of the stored divv which is the comoving one: if a region has a negative
- *   comoving divergence but a positive net physical one due to Hubble drag, we take the wrong branch. The correction
- *   requires to correctly inclyde the Hubble drag term in the check (should be 3*H*a).
+ * - Pairwise artificial viscosity: w_ij needs the Hubble flow, w_ij + adot*dist, where it feeds artificial_viscosity
+ *   (see scaleCourantTimestep). The AV switch already tests the total divergence, divv + 3*adot.
  * - Hubble timestep: A timestep calculation related to pure expansion is currently missing.
  * - Particle data: ParticleData is currently storing a mix of comoving/peculiar/etc... quantities: it is a temporary
  *   solution to avoid changes in the rest of the code but a more consistent and documented approach is needed,
  *   particularly to allow the user to understand what is stored in the snapshot and how to convert it to physical
  *   quantities.
- * - Peculiar/comoving potential: the gravitational acceleration is currently computed as in the standard SPH-EXA case
- *   but the momentum equation requires the peculiar one, namely the gradient of the potential solving the Poisson equation
- *   for density fluctuations. 
+ * - Peculiar potential: with periodic boundaries the Ewald summation drops the k = 0 mode, which cancels the mean
+ *   density, so the gravity is already that of the density fluctuation. Non-periodic domains have no such
+ *   cancellation and still need to be checked.
  *
  * @author Sebastian Keller <sebastian.f.keller@gmail.com>
  * @author Jose A. Escartin <ja.escartin@gmail.com>
@@ -327,8 +327,10 @@ public:
 
     /*! @brief Rescale the internal comoving energy rate d.du by 1/aNow, according to the comoving description of system evolution
      *
-     * TODO (energy scaling): this is a temporary solution to correct the energy variation calculated by SPH-EXA in
-     * physical coordinates in order to be consistent with the switch to comoving variables (position, density, etc...)
+     * TODO (energy scaling): this is a temporary solution to "correct" the energy variation calculated by SPH-EXA in
+     * in order to be consistent with the switch to comoving variables (position, density, etc...), which in case of internal
+     * energy is u_c = a^(3*(gamma-1)) * u_phys while the default calculation done by SPH-EXA provides a^(3*gamma-2) * u_phys
+     * 
      * In a future implementation we could think of a more clean solution.
      *
      * This function uses aNow_, which computeForces sets from d.ttot before calling this. computeTimestepComoving has not yet
@@ -336,7 +338,7 @@ public:
      *
      * By including the expansion factor in the description, a Hubble dragging term given by -3*H*(gamma-1)*u
      * is introduced in the energy equation. That term is a cooling contribution purely due to the expansion itself and
-     * can be "removed" by switchig to the comoving internal energy u_c = u* a^(3*(gamma-1)). This means that the internal
+     * can be "removed" by switching to the comoving internal energy u_c = u* a^(3*(gamma-1)). This means that the internal
      * energy of the HydroData structure is assumed to be the comoving one.
      */
 
@@ -383,22 +385,19 @@ public:
      *
      *     dt_phys = Kcour * h_phys / v = Kcour * a * h_com / v = a * tsKCourant(Kcour, h_com, v)
      *
-     * Applied to the reduced scalar rather than to the per-particle d.dtCourant, because both backends already
-     * reduce into d.minDtCourant (see sph::computeMomentumEnergy) and nothing else reads the per-particle field.
-     * No guard on a == 1 is needed: multiplying a double by exactly 1.0 is the identity.
-     *
      * TODO: The peculiar w_ij, which is the one currently computed, should be the right input for the signal velocity.
-     * However, the same w_ij does need the Hubble drag where it feeds the artificial viscosity, as w_ij + adot*dist
+     * However, the same w_ij does need the Hubble flow where it feeds the artificial viscosity, as w_ij + adot*dist
      * with dist the comoving separation. Without it a pair that is receding physically but approaching in
-     * peculiar terms still dissipates, which is the pair-level form of the missing 3*H*a in the AV switch.
+     * peculiar terms still dissipates. This is the pair-level form of the 3*adot the AV switch adds to divv: for a
+     * pure Hubble flow grad_R . (adot*R) = 3*adot.
      */
     void scaleCourantTimestep(typename DataType::HydroData& d) { d.minDtCourant *= aNow_; }
 
     /*! @brief Correct the density time step for the comoving peculiar velocity divergence
      *
      * sph::rhoTimestep returns Krho / |divv|, and divv is currently storing the comoving gradient of the peculiar
-     * velocity, divv = a * (grad_r . v_pec). At the same time, the stored density is the comoving one and according
-     * to its continuity equation we have:
+     * velocity, divv = a * (grad_r . v_pec), where grad_r is the gradient in physical coordinates. 
+     * At the same time, the stored density is the comoving one and according to its continuity equation we have:
      *
      *     d(rho_c)/dt = -rho_c * (grad_r . v_pec)
      *
@@ -406,11 +405,7 @@ public:
      *
      *     dt = a*Krho / |divv|
      *
-     * where Krho is the usual relatie density change factor.
-     *
-     * The correction is applied to the reduced scalar for the same reason as in scaleCourantTimestep:
-     * sph::rhoTimestep has already reduced over the particles and nothing else reads the result. No guard on
-     * a == 1 is needed.
+     * where Krho is the usual relative density change factor.
      */
     void scaleRhoTimestep(typename DataType::HydroData& d) { d.minDtRho *= aNow_; }
 
@@ -420,7 +415,7 @@ public:
      * hydrodynamic acceleration into a canonical momentum rate only for the ideal gas driven by the comoving
      * internal energy u_c. Writing p_stored = a^n * p_phys, where p_ is stands for pressure, the volume elements
      * and the kernel gradient turn that into d.ax = a^(n-2) * f_phys, and reaching a * f_phys needs
-     * wHydro = a^(3-n). The three equations ofstate do not share an n:
+     * wHydro = a^(3-n). The three equations of state do not share an n:
      *
      *   ideal gas with u_hat   p_stored = (gamma-1) * rho_c * u_c   = a^(3*gamma) * p_phys   -> w_hydro = a^(-3*(gamma-1))
      *   isothermal             p_stored = rho_c * c^2               = a^3 * p_phys           -> w_hydro = 1
@@ -461,7 +456,9 @@ public:
      * specific internal energy u_c = a^(3*(gamma-1)) * u_phys, so the equation of state yields
      * p_stored = (gamma-1) * rho_c * u_c = a^(3*gamma) * p_phys. Tracking that through the volume elements and the
      * kernel gradient, d.ax comes out as a^(3*gamma-2) * f_phys, so reaching a * f_phys takes
-     * wHydro = a^(3-3*gamma) = a^(-3*(gamma-1)).
+     * wHydro = a^(3-3*gamma) = a^(-3*(gamma-1)). The artificial viscosity part of d.ax scales the same way only
+     * because computeForces passes viscScale = a^(3*(gamma-1)) to computeMomentumEnergy: built from physical
+     * velocities alone it would arrive as a * f_phys and be overweighted by wHydro.
      *
      * After this call d.ax/ay/az hold dP/dt = a * f_phys, the canonical momentum rate. Both weights are
      * dimensionless, so this still has the dimensions of an acceleration, but it is not the comoving acceleration
@@ -521,7 +518,9 @@ public:
         fillMassHalos(domain.exec(), get<"m">(d), first, last);
 
         computeGroups(first, last, d, domain.box(), groups_);
+        timer.step("computeGroups");
         updateSmoothingLengthIterative(groups_.view(), d, domain.box());
+        timer.step("updateSmoothingLengthIterative");
         findNeighborsSfc(groups_.view(), d, domain.box());
         timer.step("FindNeighbors");
         pmReader.step();
@@ -551,9 +550,11 @@ public:
         domain.exchangeHalos(get<"c11", "c12", "c13", "c22", "c23", "c33", "divv", "c">(d), get<"ax">(d),
                              get<"keys">(d));
         timer.step("mpi::synchronizeHalos");
-        // TODO: the AV switch is currently using the comoving divergence, which is not the right quantity to check for,
-        // see the comment in scaleCourantTimestep documentation.
-        computeAVswitches(groups_.view(), d, domain.box());
+        //! @brief the switch tests the total physical divergence, Hubble flow included: the stored divv is
+        //! a * div_r(v_pec), so the offset is a * 3*H = 3*adot. aNow_ also makes h physical in the decay time,
+        //! see AVswitchesPostamble
+        T adot = T(cosmo_->hubble(d.ttot)) * aNow_;
+        computeAVswitches(groups_.view(), d, domain.box(), T(3) * adot, aNow_);
         timer.step("AVswitches");
 
         if (avClean)
@@ -566,7 +567,8 @@ public:
 
         release(d, "divv", "gradh");
         acquire(d, "ay", "az");
-        computeMomentumEnergy<avClean>(groups_.view(), nullptr, d, domain.box());
+        T viscScale = std::pow(aNow_, T(3) * (d.gamma - T(1)));
+        computeMomentumEnergy<avClean>(groups_.view(), nullptr, d, domain.box(), viscScale);
         scaleInternalEnergyRate(domain, d, first, last);
         scaleCourantTimestep(d);
         timer.step("MomentumAndEnergy");
@@ -633,6 +635,8 @@ public:
     }
 
     /*! @brief Restore the scale factor for simulation restarting
+     * TODO: this is probably not the only internal status that needs to be restored:
+     * what about the selected ScaleFactorEvolution type? 
      */
     void load(const std::string& initCond, IFileReader* reader) override
     {

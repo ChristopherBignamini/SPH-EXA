@@ -37,10 +37,16 @@
 namespace sph
 {
 
+/*! @brief Compute the pressure and artificial viscosity contributions to the momentum and energy equations
+ *
+ * @param viscScale  factor applied to the pairwise artificial viscosity, a^(3*(gamma-1)) in comoving coordinates,
+ *                   see MomentumAndEnergyInteraction. The default leaves the non-comoving propagators unchanged.
+ */
 template<bool avClean, class T, class Dataset>
-void computeMomentumEnergy(const GroupView& groups, float* groupDt, Dataset& d, const cstone::Box<T>& box)
+void computeMomentumEnergy(const GroupView& groups, float* groupDt, Dataset& d, const cstone::Box<T>& box,
+                           typename Dataset::HydroType viscScale = 1)
 {
-    if constexpr (d.useGpu) { gpu::computeMomentumEnergy<avClean>(groups, groupDt, d, box); }
+    if constexpr (d.useGpu) { gpu::computeMomentumEnergy<avClean>(groups, groupDt, d, box, viscScale); }
     else
     {
         momentumAndEnergyIjLoop<avClean>(
@@ -48,7 +54,7 @@ void computeMomentumEnergy(const GroupView& groups, float* groupDt, Dataset& d, 
             d.c.data(), d.kx.data(), d.alpha.data(), d.xm.data(), d.prho.data(), d.c11.data(), d.c12.data(),
             d.c13.data(), d.c22.data(), d.c23.data(), d.c33.data(), d.nc.data(), d.dV11.data(), d.dV12.data(),
             d.dV13.data(), d.dV22.data(), d.dV23.data(), d.dV33.data(), d.tdpdTrho.data(), d.wh.data(), d.du.data(),
-            d.ax.data(), d.ay.data(), d.az.data(), d.dtCourant.data());
+            d.ax.data(), d.ay.data(), d.az.data(), d.dtCourant.data(), viscScale);
 
         auto minDt = std::numeric_limits<typename Dataset::HydroType>::infinity();
 #pragma omp parallel for reduction(min : minDt)
